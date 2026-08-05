@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Real hotel room inventory -- never commit this
+hotel_config_local.py
+
+# Real Opera exports and generated reports may contain guest PII -- never commit these.
+# Only the files in sample_data/ (fictional guests) are meant to be tracked.
+real_data/
+*.pdf
+!output/.gitkeep

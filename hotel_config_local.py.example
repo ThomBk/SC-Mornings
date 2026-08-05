@@ -1,0 +1,35 @@
+# Copy this file to hotel_config_local.py (same folder) and fill in your
+# property's real room inventory. hotel_config_local.py is already in
+# .gitignore -- it will never be committed or pushed to GitHub.
+#
+# All 6 fields below are required, even if some room types don't apply to
+# your property -- just leave those as an empty list, e.g. B4AT_ROOMS = [].
+# Format: space-separated room numbers, any whitespace/newlines are fine.
+
+S3_ROOMS = """
+004 005 007 ...
+""".split()
+
+B4T_ROOMS = """
+002 006 016 ...
+""".split()
+
+S2A_ROOMS = """
+001 003 032 ...
+""".split()
+
+S3A_ROOMS = """
+021 022 122 ...
+""".split()
+
+S4_ROOMS = """
+034 035 036 ...
+""".split()
+
+B4AT_ROOMS = """
+534 535 ...
+""".split()
+
+SOLID_BASES = set("""
+001 003 021 ...
+""".split())
