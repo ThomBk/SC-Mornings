@@ -2,18 +2,21 @@
 Hotel configuration for the daily morning-ops report.
 
 Covers the full 340-room inventory across all six room types the hotel
-actually has: S2A, S3, S3A, S4, 1B4T, 1B4AT.
+actually has: S2A, S3, S3A, S4, 1B4T, 1B4AT. This room inventory is REAL,
+taken directly from the property's Room Types report -- it is safe to
+suggest a specific room number for any of the six types (see
+VERIFIED_ROOM_TYPES below).
 
 Only S3 and 1B4T have switchable king/twin bed bases -- that's the only
 distinction the bed-planning section cares about. The other four room
 types still appear in the longstay-cleaning and group-arrivals sections,
 since those apply hotel-wide by policy, not just to switchable rooms.
 
-This inventory is a sanitized/fictional layout built to exercise every
-code path (all 6 types, both twin bands, solid bases, etc.) -- to run
-against a real property, create hotel_config_local.py (see the .example
-file in this folder) with your own real room lists. hotel_config_local.py
-is git-ignored and will never be committed.
+The GUEST DATA in sample_data/ is fictional/sanitized (fake names, fake
+confirmation numbers) -- only the room inventory below is real. To run
+against a different property, create hotel_config_local.py (see the
+.example file in this folder) with that property's own room lists.
+hotel_config_local.py is git-ignored and will never be committed.
 """
 
 # --- S3: 243 rooms, switchable king/twin ---
@@ -40,8 +43,8 @@ B4T_ROOMS = """
 # --- The other 4 room types: fixed configuration, no king/twin switching ---
 S2A_ROOMS = "001 003 032 134 140 142 167 240 242 311 332 334 433 436 523".split()  # 15 rooms
 S3A_ROOMS = "021 022 122 123 222 223 314 315".split()                              # 8 rooms
-S4_ROOMS = "034 035 036 037 038 039 426 501 518 532 533".split()                   # 11 rooms
-B4AT_ROOMS = "534 535".split()                                                     # 2 rooms
+S4_ROOMS = "149 249 254 275 341 346 367 402 422 426 518".split()                   # 11 rooms
+B4AT_ROOMS = "501 601".split()                                                     # 2 rooms
 
 # Rooms whose bed base is fixed and cannot be converted King <-> Twin
 # (only meaningful for S3 / 1B4T -- the other room types don't switch at all)
@@ -68,6 +71,7 @@ try:
     ROOM_TYPE_OF.update({r: "S3A" for r in S3A_ROOMS})
     ROOM_TYPE_OF.update({r: "S4" for r in S4_ROOMS})
     ROOM_TYPE_OF.update({r: "1B4AT" for r in B4AT_ROOMS})
+    VERIFIED_ROOM_TYPES = set(VALID_ROOM_TYPES)  # local override = user's own real data for all types
     print("[hotel_config] Using real inventory from hotel_config_local.py")
 except ImportError:
     pass
@@ -122,6 +126,13 @@ def build_room_baseline() -> dict:
 ROOM_BASELINE = build_room_baseline()
 
 VALID_ROOM_TYPES = {"S2A", "S3", "S3A", "S4", "1B4T", "1B4AT"}
+
+# Room types whose inventory list has been verified against a real property
+# export (the full Room Types report, including S4 and 1B4AT). All six are
+# now real -- this set exists so any future placeholder/unverified room
+# type is caught the same way S4/1B4AT were before this was fixed, rather
+# than silently suggesting a room number that doesn't exist.
+VERIFIED_ROOM_TYPES = {"S3", "1B4T", "S2A", "S3A", "S4", "1B4AT"}
 
 # Bed-preference code vocabulary (see README for the interpretation rules)
 KING_CODES = {"DB", "DBL", "KB", "K", "SDOU", "STD"}

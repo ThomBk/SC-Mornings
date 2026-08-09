@@ -19,8 +19,22 @@ NOTE = ParagraphStyle("Note", parent=_styles["Normal"], fontSize=9,
                        textColor=colors.HexColor("#666666"), spaceAfter=6)
 
 
+CELL_STYLE = ParagraphStyle("Cell", parent=_styles["Normal"], fontSize=9, leading=11,
+                             textColor=colors.HexColor("#2A2A2A"))
+HEADER_CELL_STYLE = ParagraphStyle("HeaderCell", parent=_styles["Normal"], fontSize=9, leading=11,
+                                    textColor=colors.white, fontName="Helvetica-Bold")
+
+
 def _table(data, col_widths=None):
-    t = Table(data, colWidths=col_widths, repeatRows=1)
+    # Wrap every cell's text in a Paragraph so long content (long guest names,
+    # long status text) wraps within its column instead of overflowing past
+    # the cell border -- plain strings in reportlab Table cells never wrap.
+    wrapped_data = []
+    for row_idx, row in enumerate(data):
+        style = HEADER_CELL_STYLE if row_idx == 0 else CELL_STYLE
+        wrapped_data.append([Paragraph(str(cell), style) for cell in row])
+
+    t = Table(wrapped_data, colWidths=col_widths, repeatRows=1)
     t.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1C2B39")),
         ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
@@ -36,7 +50,7 @@ def _table(data, col_widths=None):
     return t
 
 
-def build_pdf(output_path, today_str, bed_planning, longstay_df, eci_df, groups_df):
+def build_pdf(output_path, today_str, bed_planning, longstay_df, eci_df, groups_df, ooo_count=0):
     doc = SimpleDocTemplate(output_path, pagesize=letter,
                              topMargin=1.8 * cm, bottomMargin=1.8 * cm,
                              leftMargin=1.8 * cm, rightMargin=1.8 * cm)
@@ -51,6 +65,9 @@ def build_pdf(output_path, today_str, bed_planning, longstay_df, eci_df, groups_
     summary_bits = [f"{total_arr} S3+1B4T arrivals today"]
     if shortages:
         summary_bits.append("<font color='#C98A3E'><b>" + ", ".join(shortages) + "</b></font>")
+    if ooo_count:
+        summary_bits.append(f"{ooo_count} rooms out of order")
+    summary_bits.append(f"{len(bed_planning['stayovers'])} stayovers")
     summary_bits.append(f"{len(longstay_df)} longstay cleanings due")
     summary_bits.append(f"{len(eci_df)} early check-ins")
     summary_bits.append(f"{int(groups_df['rooms'].sum()) if len(groups_df) else 0} group rooms")
@@ -76,13 +93,18 @@ def build_pdf(output_path, today_str, bed_planning, longstay_df, eci_df, groups_
     story.append(_table(rows, col_widths=[9 * cm, 3 * cm, 3 * cm]))
 
     stayovers = bed_planning["stayovers"]
+    story.append(Paragraph("2. Stayovers \u2014 Kept in Existing Room", SECTION))
     if len(stayovers):
-        story.append(Paragraph(f"Stayovers today: {len(stayovers)} (kept in existing room, preference not applied).", NOTE))
+        rows = [["Room", "Guest Name", "Confirmation No."]]
+        for _, r in stayovers.iterrows():
+            rows.append([str(r["room"]), r["guest_name"], str(r["confirmation_no"])])
+        story.append(_table(rows, col_widths=[2.5*cm, 8*cm, 4.5*cm]))
+        story.append(Paragraph("Preference not applied \u2014 guest remains in their current room.", NOTE))
     else:
         story.append(Paragraph("No stayovers today.", NOTE))
 
-    # --- 2. Longstay cleaning ---
-    story.append(Paragraph("2. Longstay Complimentary Cleaning \u2014 Due Today", SECTION))
+    # --- 3. Longstay cleaning ---
+    story.append(Paragraph("3. Longstay Complimentary Cleaning \u2014 Due Today", SECTION))
     if len(longstay_df):
         rows = [["Room", "Type", "Guest", "Arrival", "Departure", "LOS", "Day of Stay"]]
         for _, r in longstay_df.iterrows():
@@ -95,13 +117,13 @@ def build_pdf(output_path, today_str, bed_planning, longstay_df, eci_df, groups_
     story.append(PageBreak())
 
     # --- 3. Early check-in ---
-    story.append(Paragraph("3. Early Check-In (10 AM / 12 PM) \u2014 Suggested Rooms", SECTION))
+    story.append(Paragraph("4. Early Check-In (10 AM / 12 PM) \u2014 Suggested Rooms", SECTION))
     if len(eci_df):
         rows = [["Guest", "Conf. No.", "Type", "Slot", "Bed Pref", "Room", "Status"]]
         for _, r in eci_df.iterrows():
             rows.append([r["guest"], str(r["confirmation_no"]), r["room_type"], r["slot"],
                          r["bed_preference"], str(r["suggested_room"]), r["status"]])
-        story.append(_table(rows, col_widths=[3.6*cm, 2.3*cm, 1.3*cm, 1.5*cm, 2.3*cm, 1.4*cm, 3.1*cm]))
+        story.append(_table(rows, col_widths=[3.2*cm, 2.1*cm, 1.2*cm, 1.4*cm, 2.1*cm, 1.6*cm, 3.4*cm]))
         dupes = eci_df[eci_df.duplicated("guest", keep=False)]
         if len(dupes):
             names = ", ".join(sorted(set(dupes["guest"])))
@@ -110,7 +132,7 @@ def build_pdf(output_path, today_str, bed_planning, longstay_df, eci_df, groups_
         story.append(Paragraph("No early check-ins today.", NOTE))
 
     # --- 4. Groups ---
-    story.append(Paragraph("4. Group Arrivals \u2014 by Block Code", SECTION))
+    story.append(Paragraph("5. Group Arrivals \u2014 by Block Code", SECTION))
     if len(groups_df):
         rows = [["Block Code", "Room Type", "Bed Preference", "Rooms"]]
         for _, r in groups_df.iterrows():

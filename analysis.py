@@ -15,7 +15,7 @@ import pandas as pd
 
 from hotel_config import (
     ROOM_TYPE_OF, ROOM_BASELINE, SOLID_BASES,
-    KING_CODES, TWIN_CODES, ECI_12PM_CODES, ECI_10AM_CODES,
+    KING_CODES, TWIN_CODES, ECI_12PM_CODES, ECI_10AM_CODES, VERIFIED_ROOM_TYPES,
 )
 
 
@@ -62,11 +62,47 @@ def has_package(products, codes) -> bool:
 
 # ---------------------------------------------------------- room pooling --
 
-def build_room_pools(arrivals: pd.DataFrame, departures: pd.DataFrame, inhouse: pd.DataFrame, today: str):
+def load_ooo_rooms(path: str, today: str) -> set:
+    """
+    Loads an out-of-order rooms report (ROOM, BEGIN_DATE, END_DATE columns,
+    tab-delimited) and returns the set of room numbers that are OOO today
+    (begin_date <= today <= end_date). A room with no end date is treated
+    as OOO indefinitely from its begin date.
+    """
+    from datetime import datetime
+
+    def parse(d):
+        try:
+            return datetime.strptime(str(d).strip(), "%d/%m/%y")
+        except Exception:
+            return None
+
+    today_dt = parse(today)
+    df = pd.read_csv(path, sep="\t", dtype=str)
+    df = df[df["ROOM"].notna()].copy()
+    df["BEGIN_DT"] = df["BEGIN_DATE"].apply(parse)
+    df["END_DT"] = df["END_DATE"].apply(parse)
+
+    ooo_today = set()
+    for _, r in df.iterrows():
+        if r["BEGIN_DT"] is None or r["BEGIN_DT"] > today_dt:
+            continue
+        if r["END_DT"] is not None and r["END_DT"] < today_dt:
+            continue
+        ooo_today.add(normalize_room(r["ROOM"]))
+    return ooo_today
+
+
+def build_room_pools(arrivals: pd.DataFrame, departures: pd.DataFrame, inhouse: pd.DataFrame,
+                      today: str, ooo_rooms: set = None):
     """
     Returns (vacant_rooms, departure_rooms, unavailable_rooms) as sets of
     room numbers, scoped to S3/1B4T only, ignoring any prior arrival room
     assignment (per this project's operating rule -- see README).
+
+    ooo_rooms: optional set of room numbers currently out of order -- these
+    are excluded from both the vacant and same-day-departure pools, since an
+    OOO room can't be handed to an arrival no matter how it became free.
     """
     inhouse = inhouse.copy()
     inhouse["ROOM_N"] = inhouse["ROOM"].apply(normalize_room)
@@ -82,7 +118,12 @@ def build_room_pools(arrivals: pd.DataFrame, departures: pd.DataFrame, inhouse: 
     vacant_rooms = (all_master_rooms - occupied_any)
     departure_rooms = set(departures["ROOM_N"].dropna()) - occupied_staying
 
-    return vacant_rooms, departure_rooms, occupied_staying
+    ooo_rooms = ooo_rooms or set()
+    vacant_rooms -= ooo_rooms
+    departure_rooms -= ooo_rooms
+    unavailable_rooms = occupied_staying | ooo_rooms
+
+    return vacant_rooms, departure_rooms, unavailable_rooms
 
 
 def find_stayovers(arrivals: pd.DataFrame, departures: pd.DataFrame) -> pd.DataFrame:
@@ -109,8 +150,9 @@ def find_stayovers(arrivals: pd.DataFrame, departures: pd.DataFrame) -> pd.DataF
 
 # ------------------------------------------------------------ bed planning --
 
-def run_bed_planning(arrivals: pd.DataFrame, departures: pd.DataFrame, inhouse: pd.DataFrame, today: str) -> dict:
-    vacant, dep_rooms, _ = build_room_pools(arrivals, departures, inhouse, today)
+def run_bed_planning(arrivals: pd.DataFrame, departures: pd.DataFrame, inhouse: pd.DataFrame,
+                      today: str, ooo_rooms: set = None) -> dict:
+    vacant, dep_rooms, _ = build_room_pools(arrivals, departures, inhouse, today, ooo_rooms)
     available = vacant | dep_rooms
 
     arr = arrivals[arrivals["ROOM_CATEGORY_LABEL"].isin(["S3", "1B4T"])].copy()
@@ -210,10 +252,18 @@ def run_longstay_cleaning(inhouse: pd.DataFrame, today: str) -> pd.DataFrame:
 
 # -------------------------------------------------------------- early ci --
 
-def run_early_checkin(arrivals: pd.DataFrame, departures: pd.DataFrame, inhouse: pd.DataFrame, today: str) -> pd.DataFrame:
-    vacant, dep_rooms, _ = build_room_pools(arrivals, departures, inhouse, today)
+def run_early_checkin(arrivals: pd.DataFrame, departures: pd.DataFrame, inhouse: pd.DataFrame,
+                       today: str, ooo_rooms: set = None) -> pd.DataFrame:
+    """
+    Early check-in is a guest service request, not tied to bed-switching --
+    it applies hotel-wide across all room types, same as longstay cleaning
+    and group arrivals. Bed-preference matching only makes sense for the two
+    switchable types (S3/1B4T); for every other room type, any available
+    room of that type is suggested regardless of stated preference.
+    """
+    vacant, dep_rooms, _ = build_room_pools(arrivals, departures, inhouse, today, ooo_rooms)
 
-    arr = arrivals[arrivals["ROOM_CATEGORY_LABEL"].isin(["S3", "1B4T"])].copy()
+    arr = arrivals.copy()  # hotel-wide -- not filtered to S3/1B4T
     arr["ECI_12PM"] = arr["PRODUCTS"].apply(lambda p: has_package(p, ECI_12PM_CODES))
     arr["ECI_10AM"] = arr["PRODUCTS"].apply(lambda p: has_package(p, ECI_10AM_CODES))
     arr["PREF"] = arr["SPECIAL_REQUESTS"].apply(classify_bed_preference)
@@ -222,10 +272,12 @@ def run_early_checkin(arrivals: pd.DataFrame, departures: pd.DataFrame, inhouse:
     eci["SLOT"] = eci.apply(lambda r: "10 AM" if r["ECI_10AM"] else "12 PM", axis=1)
     eci = eci.sort_values("SLOT")  # 10 AM (most constrained) processed first
 
+    room_types_present = sorted(eci["ROOM_CATEGORY_LABEL"].dropna().unique())
     vacant_pool = {rt: sorted([r for r in vacant if ROOM_TYPE_OF.get(r) == rt], key=int)
-                   for rt in ["S3", "1B4T"]}
+                   for rt in room_types_present}
     dep_pool = {rt: sorted([r for r in dep_rooms if ROOM_TYPE_OF.get(r) == rt], key=int)
-                for rt in ["S3", "1B4T"]}
+                for rt in room_types_present}
+    switchable_types = {"S3", "1B4T"}
 
     rows = []
     for _, r in eci.iterrows():
@@ -235,7 +287,12 @@ def run_early_checkin(arrivals: pd.DataFrame, departures: pd.DataFrame, inhouse:
         if slot == "12 PM":
             candidates += dep_pool[rtype]
 
-        match = [rm for rm in candidates if pd.isna(pref) or ROOM_BASELINE[rm] == pref]
+        if rtype in switchable_types:
+            match = [rm for rm in candidates if pd.isna(pref) or ROOM_BASELINE[rm] == pref]
+        else:
+            # No King/Twin baseline for this room type -- any available
+            # room of the right type works; preference is shown for info only.
+            match = candidates[:]
         suggested, status = None, "NO MATCHING ROOM AVAILABLE YET"
 
         if match:
@@ -246,6 +303,12 @@ def run_early_checkin(arrivals: pd.DataFrame, departures: pd.DataFrame, inhouse:
             else:
                 dep_pool[rtype].remove(suggested)
                 status = "Pending same-day checkout \u2013 confirm cleared before check-in"
+
+        if rtype not in VERIFIED_ROOM_TYPES:
+            unverified_note = " \u2014 UNVERIFIED ROOM LIST, confirm with front desk before using"
+            status = (status + unverified_note) if suggested else status
+            if suggested is None:
+                status = "NO MATCHING ROOM AVAILABLE YET" + unverified_note
 
         rows.append({
             "guest": r["FULL_NAME"], "confirmation_no": r["CONFIRMATION_NO"],
