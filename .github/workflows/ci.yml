@@ -1,0 +1,41 @@
+name: CI
+
+# Runs automatically on every push and pull request to main -- no manual
+# trigger needed. This is what makes it CI rather than "a script someone
+# runs by hand": if a change breaks the pipeline or produces a wrong
+# number against the known sample scenario, this fails loudly on GitHub
+# before it ever reaches real data.
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run the full pipeline against sample data (smoke test)
+        run: |
+          python run_daily_report.py \
+            --arrivals sample_data/sample_arrivals.txt \
+            --departures sample_data/sample_departures.txt \
+            --inhouse sample_data/sample_inhouse.txt \
+            --date 26/07/26 \
+            --out output/ci_test.pdf
+
+      - name: Run regression tests (checks actual numbers, not just "did it crash")
+        run: python tests/test_pipeline.py

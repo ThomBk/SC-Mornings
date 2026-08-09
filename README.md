@@ -58,6 +58,12 @@ column after the break shifts — and you get *wrong numbers with no error
 message*. `data_integrity.py` detects and repairs this automatically before
 any calculation runs, rather than assuming the export is clean.
 
+## Continuous Integration
+
+Every push and pull request to `main` automatically runs the full pipeline against the sample data and checks the results against known-correct numbers — not just "did it run without crashing." See `.github/workflows/ci.yml` and `tests/test_pipeline.py`.
+
+This exists because several real bugs shipped silently during development — a King/Twin conversion-accounting error, an early-check-in scope bug, a floor-parsing bug — and none of them crashed. Each one produced a plausible-looking wrong number instead. A test that only checks "did it run" would have missed all three; these tests check the actual numbers the pipeline is supposed to produce.
+
 ## Project layout
 
 ```
@@ -67,6 +73,8 @@ analysis.py             Bed planning, longstay cleaning, early check-in, groups
 report_pdf.py            Builds the printed PDF pack
 run_daily_report.py       CLI entry point
 sample_data/               Fictional sample exports (safe to share/commit)
+tests/test_pipeline.py     Regression tests, checked on every push (see CI above)
+.github/workflows/ci.yml   GitHub Actions workflow that runs the tests automatically
 ```
 
 ## Running it
